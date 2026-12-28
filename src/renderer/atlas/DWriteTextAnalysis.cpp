@@ -85,6 +85,14 @@ HRESULT TextAnalysisSource::GetTextBeforePosition(UINT32 textPosition, const WCH
 
 DWRITE_READING_DIRECTION TextAnalysisSource::GetParagraphReadingDirection() noexcept
 {
+    // UBA rules P2/P3: the paragraph level is determined by the first strong
+    // directional character. Hardcoding LTR here is what prevented Arabic
+    // contextual shaping entirely.
+    const auto ch = firstStrongDirectional(_text, _textLength);
+    if (ch != 0 && isStrongRTL(ch))
+    {
+        return DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
+    }
     return DWRITE_READING_DIRECTION_LEFT_TO_RIGHT;
 }
 
@@ -104,8 +112,9 @@ HRESULT TextAnalysisSource::GetNumberSubstitution(UINT32 textPosition, UINT32* t
     return E_NOTIMPL;
 }
 
-TextAnalysisSink::TextAnalysisSink(std::vector<TextAnalysisSinkResult>& results) noexcept :
-    _results{ results }
+TextAnalysisSink::TextAnalysisSink(std::vector<TextAnalysisSinkResult>& results, std::vector<BidiLevelRange>& bidiLevels) noexcept :
+    _results{ results },
+    _bidiLevels{ bidiLevels }
 {
 }
 
@@ -168,7 +177,11 @@ HRESULT TextAnalysisSink::SetLineBreakpoints(UINT32 textPosition, UINT32 textLen
 
 HRESULT TextAnalysisSink::SetBidiLevel(UINT32 textPosition, UINT32 textLength, UINT8 explicitLevel, UINT8 resolvedLevel) noexcept
 {
-    return E_NOTIMPL;
+    // This is where IDWriteTextAnalyzer hands us the result of the Unicode
+    // Bidirectional Algorithm. Previously this returned E_NOTIMPL, which meant
+    // the levels were computed and then thrown away.
+    _bidiLevels.emplace_back(BidiLevelRange{ textPosition, textLength, resolvedLevel });
+    return S_OK;
 }
 
 HRESULT TextAnalysisSink::SetNumberSubstitution(UINT32 textPosition, UINT32 textLength, IDWriteNumberSubstitution* numberSubstitution) noexcept

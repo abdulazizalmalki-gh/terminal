@@ -315,6 +315,54 @@ namespace Microsoft::Console::Render::Atlas
         DWRITE_SCRIPT_ANALYSIS analysis;
     };
 
+    // Resolved embedding level of a range of text, as computed by the Unicode
+    // Bidirectional Algorithm inside IDWriteTextAnalyzer. Odd levels are RTL.
+    struct BidiLevelRange
+    {
+        uint32_t textPosition = 0;
+        uint32_t textLength = 0;
+        uint8_t level = 0;
+    };
+
+    // Returns the first strong directional character of a string, or 0 if there
+    // is none. Used to implement UBA rules P2/P3 for GetParagraphReadingDirection.
+    constexpr char32_t firstStrongDirectional(const wchar_t* text, const size_t length) noexcept
+    {
+        for (size_t i = 0; i < length; ++i)
+        {
+            const auto ch = text[i];
+            // LTR strong (L), plus the explicit LTR controls.
+            if ((ch >= 0x0041 && ch <= 0x005A) || (ch >= 0x0061 && ch <= 0x007A) ||
+                (ch >= 0x00C0 && ch <= 0x02B8 && ch != 0x00D7 && ch != 0x00F7) ||
+                (ch >= 0x0370 && ch <= 0x058F) || // Greek..Armenian, stops before Hebrew
+                (ch >= 0x0900 && ch <= 0x1FFF) || (ch >= 0x2C00 && ch <= 0xD7FF) ||
+                (ch >= 0xFB00 && ch <= 0xFB17) || (ch >= 0xFF21 && ch <= 0xFFDF) ||
+                ch == 0x200E || ch == 0x202A || ch == 0x202D || ch == 0x2066)
+            {
+                return ch;
+            }
+            // RTL strong (R / AL), plus the explicit RTL controls.
+            if ((ch >= 0x0590 && ch <= 0x05FF) || // Hebrew
+                (ch >= 0x0600 && ch <= 0x07BF) || // Arabic, Syriac, Thaana, N'Ko
+                (ch >= 0x08A0 && ch <= 0x08FF) || // Arabic Extended-A
+                (ch >= 0xFB1D && ch <= 0xFDFF) || (ch >= 0xFE70 && ch <= 0xFEFF) ||
+                ch == 0x200F || ch == 0x202B || ch == 0x202E || ch == 0x2067 || ch == 0x2069)
+            {
+                return ch;
+            }
+        }
+        return 0;
+    }
+
+    inline constexpr bool isStrongRTL(const char32_t ch) noexcept
+    {
+        return (ch >= 0x0590 && ch <= 0x05FF) || // Hebrew
+            (ch >= 0x0600 && ch <= 0x07BF) || // Arabic, Syriac, Thaana, N'Ko
+            (ch >= 0x08A0 && ch <= 0x08FF) || // Arabic Extended-A
+            (ch >= 0xFB1D && ch <= 0xFDFF) || (ch >= 0xFE70 && ch <= 0xFEFF) ||
+            ch == 0x200F || ch == 0x202B || ch == 0x202E || ch == 0x2067 || ch == 0x2069;
+    }
+
     enum class GraphicsAPI
     {
         Automatic,
@@ -465,6 +513,19 @@ namespace Microsoft::Console::Render::Atlas
 
     struct ShapedRow
     {
+        // One entry per grapheme cluster, recorded in *logical* order while shaping.
+        // A cluster may own more than one glyph (combining marks, lam-alef ligatures,
+        // emoji ZWJ sequences), which is why reordering happens on clusters and not
+        // on individual glyphs.
+        struct VisualCluster
+        {
+            u32 glyphsFrom = 0;
+            u32 glyphsTo = 0;
+            u16 colBeg = 0; // logical, viewport-relative, inclusive
+            u16 colEnd = 0; // logical, viewport-relative, exclusive
+            u8 level = 0; // resolved bidi level; odd == RTL
+        };
+
         void Clear(u16 y, u16 cellHeight) noexcept
         {
             mappings.clear();
@@ -472,6 +533,9 @@ namespace Microsoft::Console::Render::Atlas
             glyphAdvances.clear();
             glyphOffsets.clear();
             colors.clear();
+            clusters.clear();
+            columnToVisual.clear();
+            hasBidi = false;
             bitmap.active = false;
             gridLineRanges.clear();
             lineRendition = LineRendition::SingleWidth;
@@ -490,6 +554,14 @@ namespace Microsoft::Console::Render::Atlas
         std::vector<DWRITE_GLYPH_OFFSET> glyphOffsets;
         // Same size as glyphIndices.
         std::vector<u32> colors;
+
+        // BiDi bookkeeping. `hasBidi` is false (and the vectors are empty) for rows
+        // that contain no RTL content, which is the overwhelmingly common case and
+        // keeps the stock code path bit-for-bit identical.
+        std::vector<VisualCluster> clusters;
+        // Maps a logical column to its visual column. Only filled when hasBidi.
+        std::vector<u16> columnToVisual;
+        bool hasBidi = false;
 
         Bitmap bitmap;
         std::vector<GridLineRange> gridLineRanges;
