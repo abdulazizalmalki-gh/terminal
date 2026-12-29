@@ -1,0 +1,118 @@
+name: Release
+
+# Fork release pipeline: push a tag like v1.25.3131-rtl.1 and this builds
+# x64 Release on windows-2025-vs2026, packages the unpackaged portable ZIP
+# (+ MSIX), hashes it, and publishes a GitHub Release. The portable ZIP is
+# the supported download: no install, no admin, side-by-side with the Store
+# terminal, reads the same settings.json.
+on:
+  push:
+    tags: [ "v*" ]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to (re)build, e.g. v1.25.3131-rtl.1"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  XES_APPXMANIFESTVERSION: 0.0.1.0
+  XES_PACKAGEVERSIONNUMBER: 0.0.0.1-ci
+  WT_BRANDING: Dev
+  BUILD_CONFIGURATION: Release
+
+jobs:
+  build-release:
+    runs-on: windows-2025-vs2026
+    name: Build and package x64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+
+      - run: |-
+          $vsWhere = 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'
+          $devShell = & $vsWhere -products * -latest -prerelease -find **\*DevShell.dll
+          $instance = & $vsWhere -path $devShell -property instanceId
+          "VS_INSTANCE=$instance" >> "$env:GITHUB_ENV"
+          "VS_DEVSHELL=$devShell" >> "$env:GITHUB_ENV"
+        name: Discover Visual Studio
+
+      - uses: ./.github/actions/terminal-restore-nuget-vcpkg
+        name: Restore NuGet and vcpkg
+        with:
+          arch: x64
+          config: ${{ env.BUILD_CONFIGURATION }}
+          vs-instance: ${{ env.VS_INSTANCE }}
+          vs-devshell: ${{ env.VS_DEVSHELL }}
+
+      - run: |-
+          Import-Module $env:VS_DEVSHELL
+          Enter-VsDevShell $env:VS_INSTANCE -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64"
+          & msbuild OpenConsole.slnx `
+            "/p:Platform=x64" `
+            /p:Configuration=${{ env.BUILD_CONFIGURATION }} `
+            /p:WindowsTerminalOfficialBuild=true `
+            /p:WindowsTerminalBranding=${{ env.WT_BRANDING }} `
+            /p:OpenConsoleBuildUnsignedPackage=true `
+            /clp:Verbosity=Minimal `
+            /m `
+            /bl:msbuild.binlog
+        name: Build
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: logs-x64
+          path: |-
+            msbuild.binlog
+            obj/x64/vcpkg/**/*.log
+
+      - uses: ./.github/actions/terminal-package-msix-and-portable
+        name: Finalize MSIX and unpackaged ZIP
+        with:
+          unpackaged-build-arguments: -PortableMode
+          arch: x64
+
+      - run: |-
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "${{ inputs.tag }}" }
+          if (-not $tag) { $tag = "manual-${{ github.run_number }}" }
+          $zip = Get-ChildItem _artifacts -Filter *.zip | Select-Object -First 1
+          $msix = Get-ChildItem -Recurse -Filter *.msix | Select-Object -First 1
+          $ver = $tag.TrimStart('v')
+          $portable = "WindowsTerminal-RTL-$ver-x64.zip"
+          Copy-Item $zip.FullName $portable
+          $h1 = (Get-FileHash $portable -Algorithm SHA256).Hash.ToLower()
+          $h2 = (Get-FileHash $msix.FullName -Algorithm SHA256).Hash.ToLower()
+          "$h1  $portable" | Out-File -Encoding ascii "SHA256SUMS.txt"
+          "$h2  $($msix.Name)" >> "SHA256SUMS.txt"
+          "RELEASE_ZIP=$portable" >> $env:GITHUB_ENV
+          "RELEASE_MSIX=$($msix.Name)" >> $env:GITHUB_ENV
+          "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+          Get-Content SHA256SUMS.txt
+        name: Stage release assets + SHA256
+
+      - uses: softprops/action-gh-release@de2c0da171d5b1764b8e42b88a5cddb8ad4bca # v2.3.2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: Windows Terminal RTL ${{ env.RELEASE_TAG }}
+          draft: false
+          files: |-
+            ${{ env.RELEASE_ZIP }}
+            ${{ env.RELEASE_MSIX }}
+            SHA256SUMS.txt
+          body: |
+            Portable Windows Terminal with RTL/Arabic/Persian/Hebrew rendering
+            (AtlasEngine BiDi via DirectWrite AnalyzeBidi). Based on
+            microsoft/terminal + AmirAliManzar/WindowsTerminal-RTL (MIT).
+
+            **Use the portable ZIP:** unzip anywhere, run WindowsTerminal.exe.
+            No install, no admin. Reads your existing settings.json. The Store
+            terminal stays untouched. Requires Windows 10 2004+ / Windows 11.
+
+            Verify with: `Get-FileHash WindowsTerminal-RTL-*-x64.zip` vs SHA256SUMS.txt.
+            Note: unsigned developer build (Dev branding) - Windows may warn on
+            first run; choose "More info -> Run anyway".

@@ -1,9 +1,0 @@
-name: wt-ci-ping
-on:
-  push:
-  workflow_dispatch:
-jobs:
-  ping:
-    runs-on: windows-2025-vs2026
-    steps:
-      - run: echo ping; hostname; $env:OS
