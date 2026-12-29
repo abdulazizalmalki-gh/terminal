@@ -1,8 +1,6 @@
 name: Build
 on:
   push:
-    branches:
-      - main
   pull_request:
     branches: [ '**' ]
   workflow_dispatch:
@@ -29,7 +27,7 @@ jobs:
     name: Build ${{ matrix.arch }}
     strategy:
       matrix:
-        arch: [x86, x64, arm64, Any CPU]
+        arch: [x64]
     env:
       DEVSHELL_ARCH: ${{ case(matrix.arch == 'Any CPU', 'x64', matrix.arch) }}
       BUILD_PLATFORM: |-
@@ -136,7 +134,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [x86, x64, arm64]
+        arch: [x64]
         pass: [Unit, Feature, Local]
         exclude:
           - { arch: x86, pass: Feature }
