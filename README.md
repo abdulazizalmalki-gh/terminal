@@ -1,3 +1,5 @@
+> **Fork note — Windows Terminal RTL:** This fork adds working RTL/Arabic/Persian/Hebrew rendering (AtlasEngine BiDi). Portable ZIP + one-command installer + update docs: [RTL-README.md](RTL-README.md) · Downloads: [Releases](https://github.com/abdulazizalmalki-gh/terminal/releases/tag/v1.25.3131-rtl.1). Development branch:  (CI builds on push; push a  tag to cut a Release).
+
 ![Windows Terminal project logos and branding image](https://github.com/microsoft/terminal/assets/91625426/333ddc76-8ab2-4eb4-a8c0-4d7b953b1179)
 
 [![Terminal Build Status](https://dev.azure.com/shine-oss/terminal/_apis/build/status%2FTerminal%20CI?branchName=main)](https://dev.azure.com/shine-oss/terminal/_build/latest?definitionId=1&branchName=main)
