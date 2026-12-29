@@ -95,7 +95,7 @@ jobs:
           Get-Content SHA256SUMS.txt
         name: Stage release assets + SHA256
 
-      - uses: softprops/action-gh-release@de2c0da171d5b1764b8e42b88a5cddb8ad4bca # v2.3.2
+      - uses: softprops/action-gh-release@72f2c25fcb47643c292f7107632f7a47c1df5cd8 # v2.3.2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           name: Windows Terminal RTL ${{ env.RELEASE_TAG }}
